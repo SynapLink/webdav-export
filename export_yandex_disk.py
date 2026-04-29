@@ -45,6 +45,10 @@ class YandexDiskError(RuntimeError):
     """Raised when Yandex Disk returns an unrecoverable API error."""
 
 
+class IncompleteDownloadError(OSError):
+    """Raised when a download finishes before the advertised size."""
+
+
 @dataclass
 class ExportStats:
     directories: int = 0
@@ -595,7 +599,7 @@ def download_remote_file(
                 _sleep_before_retry(attempt, exc.headers, client.quiet)
                 continue
             raise
-        except (TimeoutError, socket.timeout, urllib.error.URLError, OSError):
+        except (TimeoutError, socket.timeout, urllib.error.URLError, IncompleteDownloadError):
             if attempt < client.retries:
                 _sleep_before_retry(attempt, None, client.quiet)
                 continue
@@ -615,6 +619,12 @@ def _download_once(
 ) -> None:
     start = partial_path.stat().st_size if resume and partial_path.exists() else 0
     if expected_size is not None and start >= expected_size:
+        partial_path.parent.mkdir(parents=True, exist_ok=True)
+        if start > expected_size:
+            with partial_path.open("wb") as handle:
+                handle.truncate(expected_size)
+        else:
+            partial_path.touch(exist_ok=True)
         return
 
     headers = {"User-Agent": USER_AGENT}
@@ -649,7 +659,7 @@ def _download_once(
 
     if expected_size is not None and partial_path.stat().st_size != expected_size:
         actual = partial_path.stat().st_size
-        raise OSError(f"incomplete download: expected {expected_size} bytes, got {actual}")
+        raise IncompleteDownloadError(f"incomplete download: expected {expected_size} bytes, got {actual}")
 
 
 def _format_progress(downloaded: int, expected_size: int | None) -> str:
